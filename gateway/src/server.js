@@ -72,9 +72,9 @@ export async function startGateway(cfg, { core = new CoreClient(cfg.coreSocket),
 
   let provider = voiceProvider;
   if (cfg.voice && !provider) {
-    try { provider = createVoiceProvider({ apiKey: process.env.OPENAI_API_KEY }); } catch { /* route reports unconfigured */ }
+    try { provider = createVoiceProvider({ apiKey: process.env.OPENAI_API_KEY, ...(cfg.voice.visionModel ? { visionModel: cfg.voice.visionModel } : {}) }); } catch { /* route reports unconfigured */ }
   }
-  const voice = voiceRoutes({ cfg, hub, sessions, provider });
+  const voice = voiceRoutes({ cfg, hub, sessions, provider, log: connlog.write });
   const files = staticHandler(cfg.webRoot);
   const video = cfg.video ? whepProxy(cfg.video.whep) : null;
   const handler = async (req, res) => {

@@ -12,8 +12,11 @@ Group=gcs-video
 SupplementaryGroups=video
 WorkingDirectory=/var/lib/gcs-video
 EnvironmentFile=/etc/gcs/video.env
+# '+': as root, to reset the capture card's USB device (it can come up wedged after a reboot)
+ExecStartPre=+/opt/gcs/video/reset-card.sh
 ExecStart=/opt/mediamtx/mediamtx /etc/gcs/mediamtx.yml
-Restart=on-failure
+# always: capture.sh stops MediaMTX on purpose when the card keeps stalling, to get that reset
+Restart=always
 RestartSec=2
 # Video must never compete with crsf-core: never on CPU 3, lower CPU weight, nicer.
 AllowedCPUs=0-2

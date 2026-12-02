@@ -29,7 +29,7 @@ test('promotion sends a private capability and exact identity is required',()=>{
  s.hub.detach(s.client);assert.equal(s.hub.authorizeVoice({user:{name:'ana'},session:42,capability:ready.capability}),null);
 });
 test('bounded successful reply and MIME normalization',async()=>{const s=setup();const r=await s.request().done;assert.equal(r.status,200);assert.equal(r.data.choice,'forward_short');assert.equal(r.data.session,42);assert.equal(s.calls,1);s.route.close();});
-for(const [label,headers,status] of [ ['cookie',{cookie:''},401],['origin missing',{origin:undefined},403],['origin scheme',{origin:'https://gcs.test'},403],['foreign origin',{origin:'http://evil.test'},403],['capability',{'x-voice-capability':'bad'},403],['session',{'x-voice-session':'43'},409],['mime',{'content-type':'audio/wav'},415],['length',{'content-length':'524289'},413],['request id',{'x-voice-request':'NaN'},400]])test(`reject ${label}`,async()=>{const s=setup();assert.equal((await s.request(headers).done).status,status);assert.equal(s.calls,0);s.route.close();});
+for(const [label,headers,status] of [ ['cookie',{cookie:''},401],['origin missing',{origin:undefined},403],['origin scheme',{origin:'https://gcs.test'},403],['foreign origin',{origin:'http://evil.test'},403],['capability',{'x-voice-capability':'bad'},403],['session',{'x-voice-session':'43'},409],['mime',{'content-type':'audio/ogg'},415],['length',{'content-length':'524289'},413],['request id',{'x-voice-request':'NaN'},400]])test(`reject ${label}`,async()=>{const s=setup();assert.equal((await s.request(headers).done).status,status);assert.equal(s.calls,0);s.route.close();});
 test('stream size is bounded without Content-Length',async()=>{const s=setup();assert.equal((await s.request({},Buffer.alloc(524289)).done).status,413);assert.equal(s.calls,0);s.route.close();});
 test('busy and duplicate requests rejected; ctl remains synchronous',async()=>{
  let finish;const s=setup('dry-run',()=>new Promise(r=>{finish=r;}));const id=randomUUID();const a=s.request({'x-voice-request':id});await new Promise(setImmediate);
@@ -46,7 +46,7 @@ test('provider deadline aborts even an uncooperative injected promise',async()=>
 test('same-user queued tab and observer cannot supply their own capability',async()=>{const s=setup();for(const role of ['pilot','observer']){const sent=[];const other={send:m=>sent.push(m)};s.hub.attach(other,{user:{name:'ana'},relay:false});s.hub.handle(other,{t:'hello',role});assert.equal(sent.some(m=>m.t==='voice_ready'),false);assert.equal((await s.request({'x-voice-capability':'tab-invented-token'}).done).status,403);}s.route.close();});
 test('shutdown aborts pending provider work and returns a fixed error',async()=>{let signal;const s=setup('dry-run',args=>{signal=args.signal;return new Promise(()=>{});});const a=s.request();await new Promise(setImmediate);s.route.close();assert.equal((await a.done).status,409);assert.equal(signal.aborted,true);});
 test('provider cannot forge route errors or leak credentials',async()=>{const s=setup('dry-run',()=>{throw Object.assign(Error('secret'),{status:400,code:'key-secret'});});const r=await s.request().done;assert.equal(r.status,502);assert.equal(r.data.error,'provider_error');s.route.close();});
-test('live rejects unknown, stale, non-Normal telemetry and non-armed status',async()=>{for(const mode of [undefined,'NORMAL','S-SPORT','S-TURTLE']){const s=setup('enabled');s.hub.onCoreStatus({state:'ARMED',session:42,out:{mode:0,turtle:0}});if(mode)s.hub.onCoreTelemetry('flightMode',mode);assert.equal((await s.request().done).status,409);s.route.close();}const s=setup('enabled');s.hub.onCoreStatus({state:'DISARMED',session:42,out:{mode:0,turtle:0}});s.hub.onCoreTelemetry('flightMode','S-NORMAL');assert.equal((await s.request().done).status,409);s.route.close();});
+test('live rejects unknown, stale, non-Normal telemetry and non-armed status',async()=>{for(const mode of [undefined,'NORMAL','S-SPORT','S-TURTLE']){const s=setup('enabled');s.hub.onCoreStatus({state:'ARMED',session:42,out:{mode:0,turtle:0}});if(mode)s.hub.onCoreTelemetry('flightMode',mode);assert.equal((await s.request().done).status,409);s.route.close();}const s=setup('enabled');s.hub.onCoreStatus({state:'DISARMED',session:42,out:{mode:0,turtle:0}});s.hub.onCoreTelemetry('flightMode','S-NORMAL');const r=await s.request().done;/* disarmed: practice only, never a live command */assert.equal(r.status,200);assert.equal(r.data.practice,true);s.route.close();});
 test('consumed IDs are capped at 128 and then capability rotates while idle',async()=>{const s=setup();for(let i=0;i<128;i++){s.setTime(1000+i*1001);assert.equal((await s.request().done).status,200);}s.setTime(200000);const old=s.messages.filter(m=>m.t==='voice_ready').at(-1);assert.equal((await s.request().done).status,409);const fresh=s.messages.filter(m=>m.t==='voice_ready').at(-1);assert.notEqual(fresh.capability,old.capability);assert.equal(s.calls,128);s.route.close();});
 test('cookie expiration during recognition invalidates the response',async()=>{let finish;const s=setup('dry-run',()=>new Promise(r=>{finish=r;}));const a=s.request();await new Promise(setImmediate);s.setTime(2000000);finish({choice:'none',transcript:'',timing:{}});assert.equal((await a.done).status,409);s.route.close();});
 test('matching HTTPS gateway origin works without trusting proxy scheme headers',async()=>{const s=setup();assert.equal((await s.request({origin:'https://gcs.test'},Buffer.from('audio'),true).done).status,200);s.route.close();const t=setup();assert.equal((await t.request({origin:'https://gcs.test','x-forwarded-proto':'https'}).done).status,403);t.route.close();});
@@ -121,3 +121,131 @@ test('upload crossing a hidden RF bounce is rejected before provider work',async
   s.hub.onCoreTelemetry('link',{upLq:0});s.hub.onCoreTelemetry('link',{upLq:95});s.hub.onCoreTelemetry('flightMode','S-NORMAL');
   pending.req.end(Buffer.from('audio'));assert.deepEqual((await pending.done).data,{error:'interrupted'});assert.equal(s.calls,0);s.route.close();
 });
+
+// Presentation commands: turn calibration in /voice/config, info commands while disarmed,
+// and /voice/describe (one JPEG frame -> a short spoken description).
+const JPEG=Buffer.concat([Buffer.from([0xff,0xd8,0xff,0xe0]),Buffer.alloc(64,1)]);
+function presentation({execution='dry-run',voice={},recognize=async()=>({choice:'describe_view',transcript:'¿qué ves?',timing:{}}),describe=async({lang})=>({text:lang==='en'?'A table.':'Una mesa.'}),provider}={}){
+ let time=1000,recognized=0;const described=[];
+ const core=new Proxy({},{get:()=>()=>{}});
+ const hub=new ControlHub({core,voice:true,now:()=>time,newSession:()=>42});
+ const messages=[];const client={send:m=>messages.push(m)};const user={name:'ana'};
+ hub.attach(client,{user,relay:false});hub.handle(client,{t:'hello',role:'pilot'});
+ const capability=messages.find(m=>m.t==='voice_ready')?.capability;
+ const sessions=new Sessions({now:()=>time,ttlMs:1000000});const token=sessions.create(user);
+ const route=voiceRoutes({cfg:{voice:{execution,shortMs:250,mediumMs:500,strength:50,...voice}},hub,sessions,now:()=>time,
+  provider:provider===undefined?{recognize:async a=>{recognized++;return recognize(a);},describe:async a=>{described.push(a);return describe(a);}}:provider});
+ function call({url='/voice/describe',method='POST',headers={},body=JPEG}={}){
+  const req=new PassThrough();Object.assign(req,{url,method,socket:{encrypted:false},headers:{host:'gcs.test',origin:'http://gcs.test',cookie:`gcs_session=${token}`,
+   'content-type':url==='/voice/command'?'audio/webm':'image/jpeg','x-voice-session':'42','x-voice-capability':capability,'x-voice-request':randomUUID(),'x-voice-lang':'en',
+   ...(execution==='enabled'?{'x-voice-epoch':String(hub.voiceEpoch)}:{}),...headers}});
+  let status,data;const res={writeHead:s=>{status=s;},end:b=>{data=b?JSON.parse(b):null;},destroy:()=>{}};
+  const done=route(req,res).then(()=>({status,data}));if(method==='POST'&&body!==null)req.end(body);else req.end();return done;
+ }
+ const disarmed=()=>hub.onCoreStatus({state:'DISARMED',session:42,out:{mode:0,turtle:0}});
+ return {hub,route,call,disarmed,described,get recognized(){return recognized;},setTime:t=>{time=t;}};
+}
+test('config publishes the turn calibration only when one is set',async()=>{
+ const a=presentation({voice:{turn:{strength:300,degPerS:90},move:{strength:300,mPerS:1},climb:{strength:250,mPerS:0.5}}});
+ const data=(await a.call({url:'/voice/config',method:'GET'})).data;
+ assert.deepEqual([data.turn,data.move,data.climb],[{strength:300,degPerS:90},{strength:300,mPerS:1},{strength:250,mPerS:0.5}]);a.route.close();
+ const b=presentation();assert.equal('turn' in (await b.call({url:'/voice/config',method:'GET'})).data,false);b.route.close();
+});
+for(const choice of ['describe_view','status_report','take_photo'])test(`enabled while only disarmed: ${choice} is recognized and returned`,async()=>{
+ const s=presentation({execution:'enabled',recognize:async()=>({choice,transcript:'x',timing:{}})});s.disarmed();
+ const r=await s.call({url:'/voice/command'});assert.equal(r.status,200);assert.equal(r.data.choice,choice);assert.equal(s.recognized,1);s.route.close();
+});
+// Practice on the ground: while only disarmed, a movement (or none) result is returned so the pilot
+// can see and hear what was understood, marked practice:true. The page never executes it.
+test('enabled while only disarmed: a movement result comes back marked as practice',async()=>{
+ for(const choice of ['forward_short','turn_360','wave','forward_2m','up_1m','none']){
+  const s=presentation({execution:'enabled',voice:{turn:{strength:300,degPerS:90}},recognize:async()=>({choice,transcript:'x',timing:{}})});s.disarmed();
+  const r=await s.call({url:'/voice/command'});
+  assert.equal(r.status,200,choice);assert.equal(r.data.choice,choice);assert.equal(r.data.practice,true);assert.equal(r.data.transcript,'x');assert.equal(s.recognized,1);s.route.close();
+ }
+});
+test('practice is only for the disarmed case: dry-run and info results carry no practice flag',async()=>{
+ const a=presentation({recognize:async()=>({choice:'turn_360',transcript:'x',timing:{}})});a.disarmed();
+ assert.equal('practice' in (await a.call({url:'/voice/command'})).data,false);a.route.close();
+ const b=presentation({execution:'enabled',recognize:async()=>({choice:'take_photo',transcript:'x',timing:{}})});b.disarmed();
+ assert.equal('practice' in (await b.call({url:'/voice/command'})).data,false);b.route.close();
+});
+test('enabled with any other readiness problem still never calls the provider',async()=>{
+ const s=presentation({execution:'enabled'});
+ assert.deepEqual((await s.call({url:'/voice/command'})).data,{error:'not_ready',reason:'core_stale'});assert.equal(s.recognized,0);s.route.close();
+});
+for(const execution of ['dry-run','enabled'])test(`${execution}: describe returns the provider text in the requested language, disarmed or not`,async()=>{
+ const s=presentation({execution});s.disarmed();
+ const r=await s.call();assert.equal(r.status,200);assert.deepEqual(r.data,{text:'A table.'});
+ assert.equal(s.described.length,1);assert.equal(s.described[0].lang,'en');assert.deepEqual(Buffer.from(s.described[0].image),JPEG);
+ s.setTime(3000);assert.deepEqual((await s.call({headers:{'x-voice-lang':'es'}})).data,{text:'Una mesa.'});s.route.close();
+});
+for(const [label,options,status,error] of [
+ ['cookie',{headers:{cookie:''}},401,'unauthorized'],['foreign origin',{headers:{origin:'http://evil.test'}},403,'forbidden'],
+ ['capability',{headers:{'x-voice-capability':'bad'}},403,'forbidden'],['session',{headers:{'x-voice-session':'abc'}},400,'invalid_session'],
+ ['type',{headers:{'content-type':'image/png'}},415,'unsupported_image'],['not a jpeg',{body:Buffer.from('hello')},400,'invalid_image'],
+ ['size',{body:Buffer.alloc(1024*1024+1,0xff)},413,'image_too_large'],['language',{headers:{'x-voice-lang':'fr'}},400,'invalid_language'],
+ ['method',{method:'GET'},405,'method_not_allowed']])test(`describe rejects ${label}`,async()=>{
+ const s=presentation();const r=await s.call(options);assert.equal(r.status,status);assert.equal(r.data.error,error);assert.equal(s.described.length,0);s.route.close();
+});
+test('describe: no provider, provider failure and bad provider output are sanitized',async()=>{
+ const a=presentation({provider:null});assert.deepEqual(await a.call(),{status:503,data:{error:'provider_unconfigured'}});a.route.close();
+ const b=presentation({describe:()=>{throw Error('secret-key');}});const r=await b.call();assert.equal(r.status,502);assert.equal(JSON.stringify(r).includes('secret'),false);b.route.close();
+ for(const text of [undefined,'',42,'x'.repeat(601)]){const c=presentation({describe:async()=>({text})});assert.equal((await c.call()).status,502);c.route.close();}
+});
+test('describe: one at a time and not more than once a second per pilot',async()=>{
+ let finish;const s=presentation({describe:()=>new Promise(r=>{finish=r;})});const a=s.call();await new Promise(setImmediate);
+ assert.equal((await s.call()).data.error,'busy');finish({text:'ok'});assert.equal((await a).status,200);
+ assert.equal((await s.call()).data.error,'busy');s.setTime(3000);
+ const b=s.call();while(s.described.length<2)await new Promise(setImmediate);finish({text:'ok'});assert.equal((await b).status,200);s.route.close();
+});
+test('describe: disabled voice is 404',async()=>{const s=presentation();const sessions=new Sessions();const token=sessions.create({name:'ana'});const route=voiceRoutes({cfg:{voice:null},hub:s.hub,sessions,provider:{describe:()=>assert.fail()}});const req=new PassThrough();Object.assign(req,{url:'/voice/describe',method:'POST',headers:{cookie:`gcs_session=${token}`}});let status;await route(req,{writeHead:x=>{status=x;},end:()=>{}});assert.equal(status,404);route.close();s.route.close();});
+
+// Diagnostics: one connection-log line per voice request, so recognition problems can be told
+// apart (no audio, provider error, wrong words). The heard text only with voice.logTranscripts.
+function logged({ execution = 'dry-run', voice = {}, recognize, describe } = {}) {
+ const lines = [];
+ const core = new Proxy({}, { get: () => () => {} });
+ const hub = new ControlHub({ core, voice: true, now: () => 1000, newSession: () => 42 });
+ const messages = []; const client = { send: (m) => messages.push(m) }; const user = { name: 'fer' };
+ hub.attach(client, { user, relay: false }); hub.handle(client, { t: 'hello', role: 'pilot' });
+ const capability = messages.find((m) => m.t === 'voice_ready')?.capability;
+ const sessions = new Sessions({ now: () => 1000, ttlMs: 1000000 }); const token = sessions.create(user);
+ const route = voiceRoutes({ cfg: { voice: { execution, shortMs: 250, mediumMs: 500, strength: 50, ...voice } }, hub, sessions, now: () => 1000, log: (o) => lines.push(o),
+  provider: { recognize: recognize ?? (async () => ({ choice: 'turn_right_90', transcript: '90 grados derecha', timing: { transcriptionMs: 400, decisionMs: 0 } })), describe: describe ?? (async () => ({ text: 'Una mesa.' })) } });
+ const call = (url, headers = {}, body = Buffer.from('audio-bytes')) => {
+  const req = new PassThrough(); Object.assign(req, { url, method: 'POST', socket: { encrypted: false }, headers: { host: 'gcs.test', origin: 'http://gcs.test', cookie: `gcs_session=${token}`,
+   'content-type': url === '/voice/command' ? 'audio/mp4' : 'image/jpeg', 'x-voice-session': '42', 'x-voice-capability': capability, 'x-voice-request': randomUUID(), ...headers } });
+  let status; const res = { writeHead: (s) => { status = s; }, end: () => {}, destroy: () => {} };
+  const done = route(req, res).then(() => status); req.end(body); return done;
+ };
+ return { lines, call, route };
+}
+test('each voice command is logged with size, timing and result, without the heard text by default', async () => {
+ const s = logged();
+ assert.equal(await s.call('/voice/command'), 200);
+ const line = s.lines.find((l) => l.ev === 'voice');
+ assert.deepEqual({ ...line, ms: undefined }, { ev: 'voice', name: 'fer', bytes: 11, mime: 'audio/mp4', result: 'turn_right_90', chars: 17, quick: true, transcriptionMs: 400, decisionMs: 0, ms: undefined });
+ assert.equal('heard' in line, false);
+ s.route.close();
+});
+test('logTranscripts adds what was heard; errors are logged with their code', async () => {
+ const s = logged({ voice: { logTranscripts: true } });
+ await s.call('/voice/command');
+ assert.equal(s.lines.at(-1).heard, '90 grados derecha');
+ assert.equal(await s.call('/voice/command', { 'content-type': 'audio/ogg' }), 415);
+ assert.deepEqual([s.lines.at(-1).ev, s.lines.at(-1).result], ['voice', 'unsupported_audio']);
+ s.route.close();
+ const f = logged({ recognize: async () => { throw Error('boom'); } });
+ await f.call('/voice/command');
+ assert.equal(f.lines.at(-1).result, 'provider_error');
+ f.route.close();
+});
+test('describe requests are logged too', async () => {
+ const s = logged();
+ assert.equal(await s.call('/voice/describe', {}, Buffer.from([0xff, 0xd8, 0xff, 1])), 200);
+ assert.deepEqual([s.lines.at(-1).ev, s.lines.at(-1).result, s.lines.at(-1).bytes], ['voice_describe', 'ok', 4]);
+ s.route.close();
+});
+
+test('the gateway accepts audio/wav recordings',async()=>{const s=setup();assert.equal((await s.request({'content-type':'audio/wav'}).done).status,200);assert.equal(s.calls,1);s.route.close();});

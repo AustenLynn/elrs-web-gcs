@@ -66,6 +66,8 @@
           <button id="btn-hold-take" type="button"><span data-i18n="take.control">Tomar el control</span></button>
           <button id="btn-hold-land" type="button"><span data-i18n="land">Aterrizar</span></button>
         </div>
+        <!-- Voice answers (status, AI description, photo): a caption along the bottom of the video -->
+        <div id="voice-answer" class="voice-answer" role="status" aria-live="polite" hidden></div>
       </div>
       <dl class="telemetry">
         <dt><span data-i18n="battery">Batería</span></dt><dd id="t-battery">—</dd>
@@ -209,6 +211,7 @@
       <button id="btn-voice-prepare" aria-label="Preparar micrófono (desarmado)" data-i18n-aria-label="prepare.microphone.disarmed" title="Preparar micrófono (desarmado)" data-i18n-title="prepare.microphone.disarmed"><span data-i18n="microphone">Micrófono</span></button>
       <button id="btn-voice-ptt" disabled aria-pressed="false" aria-label="Toca para hablar; toca Enviar para terminar. En teclado, mantén V y suelta para enviar" data-i18n-aria-label="tap.to.speak.tap.send.to.finish.with.keyboard.hold.v.and.release.to.send" title="Toca para hablar; toca Enviar para terminar. En teclado, mantén V y suelta para enviar" data-i18n-title="tap.to.speak.tap.send.to.finish.with.keyboard.hold.v.and.release.to.send"><span data-i18n="speak">Hablar</span></button>
       <button id="btn-voice-cancel"><span data-i18n="cancel.c">Cancelar · C</span></button>
+      <button id="btn-voice-tests" aria-expanded="false" aria-controls="voice-tests" title="Pruebas y calibración" data-i18n-title="voice.tests.title">⚙</button>
     </div>
     <div class="voice-feedback">
       <span id="voice-badge"><span data-i18n="simulation">SIMULACIÓN</span></span>
@@ -217,6 +220,25 @@
       <span id="voice-transcript"></span><span id="voice-action"><span data-i18n="no.action">Sin acción</span></span>
     </div>
   </aside>
+  <!-- Test/calibration menu: each button runs a command through the voice result path, no microphone -->
+  <div id="voice-tests" class="voice-tests" hidden>
+    <strong data-i18n="voice.tests.title">Pruebas y calibración</strong>
+    <p id="voice-tests-cal" class="voice-tests-cal"></p>
+    <div class="voice-tests-grid">
+      <button data-voice-choice="turn_right_90">90° →</button>
+      <button data-voice-choice="turn_left_90">← 90°</button>
+      <button data-voice-choice="turn_left_120">← 120°</button>
+      <button data-voice-choice="turn_right_180">180°</button>
+      <button data-voice-choice="turn_360">360°</button>
+      <button data-voice-choice="wave">Saludo</button>
+      <button data-voice-choice="up_1m">↑ 1 m</button>
+      <button data-voice-choice="forward_1m">Avanza 1 m</button>
+      <button data-voice-choice="backward_1m">Retrocede 1 m</button>
+      <button data-voice-choice="status_report">Estado</button>
+      <button data-voice-choice="take_photo">Foto</button>
+      <button data-voice-choice="describe_view">¿Qué ves?</button>
+    </div>
+  </div>
   <script type="module" src="js/app.js"></script>
 </body>
 </html>

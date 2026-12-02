@@ -1,12 +1,19 @@
-import { CHOICES, validatePresets } from './voicemaneuver.js';
+import { CHOICES, DISTANCE_CHOICES, INFO_CHOICES, TURN_CHOICES, distanceDurationMs, validatePresets } from './voicemaneuver.js';
 const LIMITS = Object.freeze({recordingMs:5000,uploadBytes:524288,uploadMs:6000,processingMs:5000,resultMs:6000,statusMs:500});
 const REASONS = new Set(['ready','core_stale','pilot_mismatch','not_armed','unsafe_state','not_normal','turtle_active','link_stale','link_lost','normal_unconfirmed']);
-const neutral = manual => ['roll','pitch','yaw'].every(axis => manual[axis] === 0);
+// A thumb resting on the sticks gives a few per mille of roll/pitch/yaw: up to 6 % counts as centred.
+// A deliberate input beyond that still cancels at once.
+const NEUTRAL_BAND = 60;
+const neutral = manual => ['roll','pitch','yaw'].every(axis => Math.abs(manual[axis] ?? 0) <= NEUTRAL_BAND);
+/** Held manual control for voice: any held flight key, or any held stick except the throttle stick,
+ *  where the pilot's thumb rests to keep height (its yaw is still checked through neutral()). */
+export const manualHeld = ({keys, pointers}) => keys > 0 || [...pointers].some(p => !p.throttle);
 const validEpoch = value => Number.isSafeInteger(value) && value>=0;
 
 export class VoiceController {
-  constructor({capture,maneuver,fetchImpl=(...args)=>globalThis.fetch(...args),now=()=>performance.now(),onState=()=>{},trace=null}) {
-    Object.assign(this,{capture,maneuver,fetchImpl,now,onState,trace});
+  // onInfo(choice): the page answers a command that never moves (photo, spoken status, AI view).
+  constructor({capture,maneuver,fetchImpl=(...args)=>globalThis.fetch(...args),now=()=>performance.now(),onState=()=>{},onInfo=()=>{},trace=null}) {
+    Object.assign(this,{capture,maneuver,fetchImpl,now,onState,onInfo,trace});
     this.generation=0;
     this.phase='idle';
     this.config=null;
@@ -91,7 +98,7 @@ export class VoiceController {
       this.trace?.record('decision',{durationMs:data.timing?.decisionMs});
       this.trace?.record('recognition_end');
       this.choice=data.choice;this.transcript=data.transcript;
-      this.pending={choice:data.choice,releasedAt,generation};
+      this.pending={choice:data.choice,releasedAt,generation,practice:data.practice===true};
       this.emit('ready');
     } catch { if(generation===this.generation) this.emit('idle','request_failed'); }
     finally {clearTimeout(timer);if(generation===this.generation)this.abort=null;}
@@ -105,26 +112,66 @@ export class VoiceController {
     this.maneuver.cancel({clearRepeat});
     this.emit('idle',readiness?'not_ready':null,readiness??{});
   }
+  /** Test/calibration menu: run a command as if it had been recognized, with no microphone and no
+   *  provider. It then goes through apply() exactly like a voice result (readiness, hands off, practice
+   *  when only disarmed, simulation in dry-run). Returns whether it was accepted. */
+  runChoice(choice) {
+    if (!this.config || !this.session || this.busy || !CHOICES.includes(choice) || choice==='none') return false;
+    let practice=false;
+    if (this.config.execution==='enabled') {
+      // Bind the readiness epoch like a press does, info commands included (apply() checks it).
+      const r=this.readiness;
+      if (!validEpoch(r?.epoch)) {this.emit('idle','interrupted');return false;}
+      if (r.ready!==true && !INFO_CHOICES.includes(choice)) {
+        if (r.reason!=='not_armed') {this.emit('idle','not_ready',{reason:REASONS.has(r.reason)?r.reason:null});return false;}
+        practice=true;
+      }
+      this.captureEpoch=r.epoch;this.captureReady=r.ready===true;
+    }
+    const generation=++this.generation;
+    this.choice=choice;this.transcript='';
+    this.pending={choice,releasedAt:this.now(),generation,practice};
+    this.emit('ready');
+    return true;
+  }
+  /** A deliberate stick or key input: stops a running movement (the pilot always wins) but never a
+   *  recording or a recognition in progress. Returns whether a movement was stopped. */
+  manualOverride() {
+    if(!this.maneuver.busy) return false;
+    this.cancel('manual');
+    return true;
+  }
   reset() {this.cancel('reset');this.session=null;this.transcript='';this.choice='none';this.maneuver.reset();this.emit('idle');}
   apply(manual,context={}) {
-    const baseSafe=context.role==='pilot' && context.engaged===true && context.visible===true && context.focused===true && context.connected===true && context.heldManual===false && neutral(manual);
+    // The engaged, visible, connected pilot page: losing it cancels everything, recording included.
+    const sessionSafe=context.role==='pilot' && context.engaged===true && context.visible===true && context.focused===true && context.connected===true;
+    // Hands off: sticks centred (within 6 %) and nothing held. Only a movement needs it: recording and
+    // interpreting go on while the pilot flies; a result does not start, and a movement stops, under manual input.
+    const handsOff=context.heldManual===false && neutral(manual);
     const age=this.now()-context.statusAt;
-    const liveSafe=baseSafe && context.voiceReady===true && context.armed===true && context.mode==='Normal' && age>=0 && age<LIMITS.statusMs;
+    const liveSafe=sessionSafe && context.voiceReady===true && context.armed===true && context.mode==='Normal' && age>=0 && age<LIMITS.statusMs;
     if(this.config?.execution==='enabled' && this.busy && (!validEpoch(context.voiceEpoch) || context.voiceEpoch!==this.captureEpoch || (this.captureReady && !liveSafe))){
       this.interrupt({ready:context.voiceReady,reason:this.readiness?.reason});return {...manual};
     }
-    if ((this.phase!=='idle'||this.maneuver.busy) && !baseSafe) {this.cancel('context');return {...manual};}
+    if ((this.phase!=='idle'||this.maneuver.busy) && !sessionSafe) {this.cancel('context');return {...manual};}
     const pending=this.pending;
     if(pending){
       this.pending=null;
       if(pending.generation!==this.generation || this.now()-pending.releasedAt>=LIMITS.resultMs){this.emit('idle','stale_result');return {...manual};}
+      // Never moves, so it needs the engaged visible pilot page but not live flight readiness.
+      if(INFO_CHOICES.includes(pending.choice)){this.emit('idle',null,{info:pending.choice});this.onInfo(pending.choice);return {...manual};}
+      // Recognized while disarmed: shown and spoken back, never executed, whatever the state is now.
+      if(pending.practice){this.emit('idle',null,{practice:true});return {...manual};}
+      if(TURN_CHOICES.includes(pending.choice) && !this.config?.turn){this.emit('idle','turn_uncalibrated');return {...manual};}
+      if(DISTANCE_CHOICES.includes(pending.choice) && distanceDurationMs(pending.choice,this.config)===null){this.emit('idle','distance_uncalibrated');return {...manual};}
       if(this.config?.execution==='dry-run'){this.emit('idle',null,{dryRun:true});return {...manual};}
       if(!liveSafe){this.cancel('context');return {...manual};}
+      if(!handsOff){this.emit('idle','sticks_in_use');return {...manual};}
       if(pending.choice==='none' || !this.maneuver.start(pending.choice)){this.emit('idle');return {...manual};}
       this.trace?.record('maneuver_start');
       this.emit('executing');
     }
-    if(this.maneuver.busy && !liveSafe){this.cancel('context');return {...manual};}
+    if(this.maneuver.busy && !(liveSafe && handsOff)){this.cancel('context');return {...manual};}
     if(this.phase==='executing'&&!this.maneuver.busy){this.trace?.record('maneuver_end');this.emit('idle');}
     return this.maneuver.busy ? this.maneuver.apply(manual) : {...manual};
   }

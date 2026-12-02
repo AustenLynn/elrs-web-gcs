@@ -31,6 +31,8 @@ Optional Spanish/English push-to-talk commands use bounded timed horizontal/yaw 
 Voice ships disabled; enable simulation first using [voice setup](docs/setup/voice.md).
 [Real microphone evaluation and aircraft calibration](docs/procedures/voice-demo.md) remain
 operator work. Manual throttle, arming and safety controls remain in charge. Relay voice is unavailable.
+Presentation commands (spoken status, photo, AI «¿Qué ves?», calibrated 90°/180°/360° turns and a
+wave) are described in the same guide.
 
 ## Tests
 

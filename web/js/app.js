@@ -18,9 +18,10 @@ import { keepPlaying } from './whep.js';
 import { ControlTrace } from './controltrace.js';
 import { VoiceCapture } from './voicecapture.js';
 import { VoiceTrace } from './voicetrace.js';
-import { VoiceController } from './voicecontroller.js';
+import { VoiceController, manualHeld } from './voicecontroller.js';
 import { VoiceManeuver } from './voicemaneuver.js';
-import { voiceFeedback } from './voiceview.js';
+import { spokenFeedback, voiceError, voiceFeedback } from './voiceview.js';
+import { describeFrame, grabFrame, photoName, primeSpeech, saveBlob, speak, statusSentence, stopSpeaking } from './voiceinfo.js';
 import { FlightAnnouncer } from './announcer.js';
 
 // Add ?measure to opt in. Export after a props-off bench run with controlLatency.download().
@@ -76,10 +77,10 @@ let voicePrepared = false;
 let voiceLoad = 0;
 let statusAt = -Infinity;
 const heldFlightKeys = new Set();
-const heldFlightPointers = new Set();
+const heldFlightPointers = new Map();   // pointerId -> {throttle}: true for the throttle (left) stick
 let voicePreviousPhase = 'idle';
 let voiceOwner = null;
-const capture = new VoiceCapture();
+const capture = new VoiceCapture({ keepOpen: true });   // opened once at «Micrófono»: no iPhone freeze in flight
 
 // Spoken flight alerts: an observer of confirmed status/link state only. It never sends, and no
 // failure of it may reach the control loop or rendering. Off on every load until a tap unlocks audio.
@@ -108,13 +109,16 @@ function voiceNotice(key) {
   voiceDisplay = () => { $('voice-state').textContent = t(key); $('voice-state').title = ''; };
   voiceDisplay();
 }
-const voice = new VoiceController({ trace: voiceTrace, capture, maneuver: new VoiceManeuver(), onState: state => {
+const voice = new VoiceController({ trace: voiceTrace, capture, maneuver: new VoiceManeuver(), onInfo: choice => { runVoiceInfo(choice); }, onState: state => {
   announcer.setRecording(state.phase === 'recording');   // the microphone must not hear alerts
   if (state.phase === 'idle') voiceOwner = null;
   const previousPhase = voicePreviousPhase;
   voiceDisplay = () => renderVoiceFeedback(state, previousPhase);
   voiceDisplay();
   voicePreviousPhase = state.phase;
+  // Practice (disarmed) and simulation: say what was understood, to check recognition on the ground.
+  const spoken = spokenFeedback(state);
+  if (spoken) speak(spoken, getLanguage());
 }});
 function cancelVoice(reason,options) {
   const wasBusy = voice.busy;
@@ -137,8 +141,51 @@ async function loadVoice() {
 function voicePress(source) {
   if (voice.busy || !voiceLocal || !voicePrepared || !voiceConfig || role !== 'pilot' || !deadman.engaged || !wsOpen() || !document.hasFocus() || document.visibilityState !== 'visible') return;
   voiceOwner = source;
+  // Only silence the page: playing anything now could switch iOS audio away from the microphone.
+  stopSpeaking();
   voice.press();
   if (voice.phase === 'idle') voiceOwner = null;
+}
+
+// Voice commands that never move: answered here, spoken aloud and shown as a toast.
+// They only read telemetry and the video; nothing is sent to the core.
+let voiceLooking = false;
+function showVoiceAnswer(text, ms) {
+  const el = $('voice-answer');
+  el.textContent = text;
+  el.hidden = false;
+  clearTimeout(showVoiceAnswer.timer);
+  showVoiceAnswer.timer = setTimeout(() => { el.hidden = true; }, ms);
+}
+async function runVoiceInfo(choice) {
+  const lang = getLanguage();
+  const answer = (text, ms = 8000) => { showVoiceAnswer(text, ms); speak(text, lang); };
+  if (choice === 'status_report') {
+    const linkFresh = telem.link && performance.now() - telem.linkAt < 2000;
+    answer(statusSentence({ lang, state: status?.state, battery: telem.battery, link: linkFresh ? telem.link : null, flightMode: telem.flightMode }));
+    return;
+  }
+  if (choice === 'describe_view' && voiceLooking) return;
+  const frame = await grabFrame($('video'));
+  if (!frame) { answer(t('no.action.error', { error: voiceError('no_video') }), 4000); return; }
+  if (choice === 'take_photo') {
+    const name = photoName(new Date());
+    saveBlob(frame, name);
+    showVoiceAnswer(t('voice.photo.saved', { name }), 4000);
+    speak(t('voice.photo.taken'), lang);
+    return;
+  }
+  voiceLooking = true;
+  voiceNotice('voice.looking');
+  try {
+    answer(await describeFrame({ blob: frame, lang, session: voice.session }), 12000);
+    voiceNotice('voice.answered');
+  } catch (error) {
+    voiceNotice('voice.answer.failed');
+    answer(t('no.action.error', { error: voiceError(error.message) }), 5000);
+  } finally {
+    voiceLooking = false;
+  }
 }
 
 const storage = () => { try { return window.localStorage; } catch { return null; } };
@@ -358,7 +405,7 @@ setInterval(() => {
     mode: mode === 0 && !switches.turtle ? 'Normal' : null,
     voiceReady: status?.voice?.ready === true,
     voiceEpoch: status?.voice?.epoch,
-    statusAt, heldManual: heldFlightKeys.size > 0 || heldFlightPointers.size > 0,
+    statusAt, heldManual: manualHeld({ keys: heldFlightKeys.size, pointers: heldFlightPointers.values() }),
   });
   lastCmd = locked ? lockedCommand(mode) : overlay;
   if (engaged && role === 'pilot') send(controlMessage(++seq, performance.now(), lastCmd, switches.wire(locked)));
@@ -543,7 +590,33 @@ function renderDisplay(updateInputs = true) {
   }
 }
 
-function render() { renderDisplay(); requestAnimationFrame(render); }
+// Test/calibration menu: labels show the calibrated duration; a tap runs the command through the
+// voice result path (practice while disarmed). Not a flight control: it never cancels voice itself.
+const voiceTests = $('voice-tests');
+function renderVoiceTests() {
+  if (voiceTests.hidden) return;
+  for (const b of voiceTests.querySelectorAll('[data-voice-choice]')) {
+    b.textContent = voiceFeedback({ phase: 'ready', choice: b.dataset.voiceChoice }, { config: voiceConfig ?? {} }).action;
+    b.disabled = !voiceLocal || role !== 'pilot' || !voiceConfig || voice.busy;
+  }
+  const c = voiceConfig;
+  $('voice-tests-cal').textContent = c ? t('voice.tests.cal', { turn: c.turn?.degPerS ?? '—', move: c.move?.mPerS ?? '—', climb: c.climb?.mPerS ?? '—' })
+    : t('voice.unavailable.on.this.connection');
+}
+$('btn-voice-tests').addEventListener('click', () => {
+  voiceTests.hidden = !voiceTests.hidden;
+  $('btn-voice-tests').setAttribute('aria-expanded', String(!voiceTests.hidden));
+  renderVoiceTests();
+});
+voiceTests.addEventListener('click', (ev) => {
+  const b = ev.target.closest('[data-voice-choice]');
+  if (!b || b.disabled) return;
+  if (!deadman.engaged || !wsOpen()) { toast(() => t('press.take.control.to.fly')); return; }
+  primeSpeech();   // a tap: lets iOS speak the practice/simulation answer
+  voice.runChoice(b.dataset.voiceChoice);
+});
+
+function render() { renderDisplay(); renderVoiceTests(); requestAnimationFrame(render); }
 
 /** The radio as the link segment confirms it. 'down' needs evidence: the TX module is talking
  *  and link telemetry was seen but stopped or reports no uplink, or the core failed safe for
@@ -669,6 +742,7 @@ $('btn-announce').addEventListener('click', (ev) => {
 
 $('btn-voice-prepare').addEventListener('click', async () => {
   if (!voiceConfig || role !== 'pilot' || status?.state !== 'DISARMED') return;
+  primeSpeech();   // iOS speaks later answers only after speech started from a tap: this one
   try { await capture.prepare(); voicePrepared = true; voiceNotice('microphone.ready.tap.speak.or.hold.v'); }
   catch { voicePrepared = false; voiceNotice('microphone.unavailable.or.format.unsupported'); }
 });
@@ -679,19 +753,28 @@ ptt.addEventListener('click', () => {
   else if (!voice.busy) voicePress('button');
 });
 // Capture deliberate intent before any flight listener changes its model or starts a ramp.
+const stickSelector = '#stick-left, #stick-right, [data-step], #panel-step .axis';
 const flightSelector = '#stick-left, #stick-right, #btn-arm, #btn-ack, #btn-take, #btn-hold-take, #btn-disarm, #btn-failsafe, #btn-hold-land, #btn-neutral, #btn-turtle, [data-mode], [data-speed], button[data-input], [data-step], [data-intensity], [data-cap], [data-key-cap], #panel-step .axis';
 for (const type of ['pointerdown','click','input','change']) document.addEventListener(type, ev => {
   if (!(ev.target instanceof Element) || !ev.target.closest(flightSelector)) return;
-  cancelVoice('manual');
-  if (type === 'pointerdown') heldFlightPointers.add(ev.pointerId);
+  // Sticks: flying while talking, so only a running movement stops, never the listening. Any other
+  // flight control (mode, speed, turtle, arm, take...) changes what a command would do: it cancels voice.
+  if (ev.target.closest(stickSelector)) { if (voice.manualOverride()) voiceNotice('voice.cancelled'); }
+  else cancelVoice('manual');
+  if (type === 'pointerdown') heldFlightPointers.set(ev.pointerId, { throttle: !!ev.target.closest('#stick-left') });
 }, true);
 for (const type of ['pointerup','pointercancel','lostpointercapture']) document.addEventListener(type, ev => heldFlightPointers.delete(ev.pointerId), true);
+const STICK_CODES = new Set(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight']);
 const flightCodes = new Set(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','KeyT', ...Object.keys(SPEED_KEYS), ...Object.keys(KEY_ACTIONS), ...Object.keys(MODE_KEYS)]);
 document.addEventListener('keydown', ev => {
   if (typing(ev) || ev.ctrlKey || ev.metaKey || ev.altKey) return;
   if (ev.code === 'KeyC') { ev.preventDefault(); cancelVoice('local'); voiceNotice('cancelled'); return; }
   if (ev.code === 'KeyV') { if (ev.shiftKey) return; ev.preventDefault(); if (!ev.repeat) voicePress('key'); return; }
-  if (role === 'pilot' && flightCodes.has(ev.code)) { heldFlightKeys.add(ev.code); cancelVoice('manual'); }
+  if (role === 'pilot' && flightCodes.has(ev.code)) {
+    heldFlightKeys.add(ev.code);
+    if (!STICK_CODES.has(ev.code)) cancelVoice('manual');               // a setting key cancels voice
+    else if (voice.manualOverride()) voiceNotice('voice.cancelled');   // a stick key stops only a movement
+  }
 }, true);
 document.addEventListener('keyup', ev => {
   heldFlightKeys.delete(ev.code);
@@ -786,6 +869,7 @@ const releaseKeys = () => {
 };
 
 document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') capture.closeMic();   // never keep the microphone in the background
   if (document.visibilityState !== 'visible') {
     disengage('hidden');
     releaseKeys();

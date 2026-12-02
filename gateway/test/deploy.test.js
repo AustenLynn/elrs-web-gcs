@@ -27,3 +27,10 @@ test('shipped gateway explicitly disables voice and loads optional external cred
   assert.match(read('gcs-gateway.service'), /^EnvironmentFile=-\/etc\/gcs\/openai\.env$/m);
   assert.doesNotMatch(read('gateway.json'), /OPENAI_API_KEY|apiKey|sk-/);
 });
+
+test('the video service resets the capture card as root before MediaMTX starts, and restarts after any exit', () => {
+  const unit = read('gcs-video.service');
+  assert.match(unit, /^ExecStartPre=\+\/opt\/gcs\/video\/reset-card\.sh$/m);
+  assert.match(unit, /^Restart=always$/m);
+  assert.match(read('install.sh'), /install -m 0755 "\$repo\/deploy\/video\/reset-card\.sh" \/opt\/gcs\/video\//);
+});

@@ -142,6 +142,12 @@ body.queued .stick { visibility: visible; }
   color: var(--text); font-weight: 600; text-align: center; }
 .hold-banner[hidden], .hold-banner [hidden] { display: none; }
 .hold-banner button { padding: 4px 12px; border-color: var(--accent); }
+/* Voice answer caption: inside the video box, so it never hides under the stick pads. */
+.voice-answer { position: absolute; z-index: 2; left: 8px; right: 8px; bottom: 8px; max-height: 50%; overflow: auto;
+  padding: 6px 10px; border-radius: 10px; background: rgba(10, 14, 20, .85); border: 1px solid var(--accent);
+  color: var(--text); font-weight: 600; font-size: clamp(13px, 2.4vw, 20px); line-height: 1.3; text-align: center;
+  pointer-events: none; }
+.voice-answer[hidden] { display: none; }
 /* Over everything, but never in the way of the sticks under the new pilot's fingers. */
 .takeover { position: fixed; z-index: 4; left: 50%; top: 40%; transform: translate(-50%, -50%); pointer-events: none;
   padding: 18px 32px; border-radius: 16px; background: rgba(63, 214, 160, .92); color: #06150f;
@@ -322,3 +328,12 @@ button.announce { display: inline-flex; flex: none; align-items: center; gap: 5p
 @media (orientation: portrait) {
   button.announce { width: 78px; height: 26px; padding: 0 6px; font-size: 12px; }
 }
+
+/* Test/calibration menu: over the video, never moving the stick pads. */
+.voice-tests { position: fixed; z-index: 5; top: 56px; right: 8px; width: min(340px, calc(100vw - 16px)); max-height: 60vh;
+  overflow: auto; display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 12px;
+  background: rgba(10, 14, 20, .95); border: 1px solid var(--accent); color: var(--text); }
+.voice-tests[hidden] { display: none; }
+.voice-tests-cal { margin: 0; font-size: 12px; opacity: .8; }
+.voice-tests-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.voice-tests-grid button { padding: 8px 6px; font-size: 13px; line-height: 1.2; white-space: normal; }

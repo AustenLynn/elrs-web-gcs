@@ -25,7 +25,7 @@ async function voiceFixture(t, inputMode='keyboard') {
     document.hasFocus=()=>true;
     window.fixture={sent:[],requests:0,delay:0,choice:'forward_short',execution:'dry-run',state:'DISARMED',flightMode:'S-NORMAL',modeTelemetry:true,voiceReady:true,voiceEpoch:1,reason:'not_armed',clock:0,transcript:'adelante <b>hola</b>',error:null};
     const realNow=performance.now.bind(performance);performance.now=()=>fixture.freeze ?? (realNow()+fixture.clock);
-    class Recorder {static isTypeSupported(){return true;} constructor(){this.state='inactive';fixture.recorder=this;} start(){this.state='recording';} stop(){this.state='inactive';this.ondataavailable?.({data:new Blob(['fake-audio'],{type:'audio/webm;codecs=opus'})});this.onstop?.();}}
+    class Recorder {static isTypeSupported(){return true;} constructor(){this.state='inactive';fixture.recorder=this;} start(){this.state='recording';} stop(){this.state='inactive';this.ondataavailable?.({data:new Blob(['fake-audio'.repeat(200)],{type:'audio/webm;codecs=opus'})});this.onstop?.();}}
     window.MediaRecorder=Recorder;
     window.RTCPeerConnection=class {constructor(){throw new Error('video unavailable in voice fixture');}};
     Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async()=>({getTracks:()=>[{stop(){}}]})}});
@@ -80,7 +80,7 @@ test('two-tap voice button submits once and isolates keyboard ownership', {timeo
   await up();await sleep(80);
   assert.equal(await phase(),'recording','first completed touch remains recording');
   assert.equal(await requests(),0,'first release and synthetic click never upload');
-  assert.equal(await page.evaluate("document.getElementById('btn-voice-ptt').textContent"),'Enviar');
+  assert.equal(await page.evaluate("document.getElementById('btn-voice-ptt').textContent"),'■ Terminar');
   assert.equal(await page.evaluate("document.getElementById('btn-voice-ptt').getAttribute('aria-pressed')"),'true');
   await page.evaluate('fixture.delay=400');
   await tap();
@@ -114,17 +114,16 @@ test('two-tap voice button submits once and isolates keyboard ownership', {timeo
     "fixture.recorder.onerror()",
     "window.dispatchEvent(new Event('blur'))",
     "fixture.socket.emit({t:'welcome',role:'pilot',session:2});fixture.socket.emit({t:'voice_ready',session:2,capability:'next'})",
-    "document.dispatchEvent(new KeyboardEvent('keydown',{code:'ArrowUp',bubbles:true}))",
   ]) {
     await reset();await tap();assert.equal(await phase(),'recording');
     await page.evaluate(interruption);await sleep(80);
     assert.equal(await phase(),'idle',interruption);
     assert.equal(await requests(),2,'interruption discards without upload');
-    if(interruption.includes('ArrowUp')) {
-      await tap();assert.equal(await phase(),'idle','held manual input blocks recording');
-      await page.evaluate("document.dispatchEvent(new KeyboardEvent('keyup',{code:'ArrowUp',bubbles:true}))");
-    }
     await reset();await tap();assert.equal(await phase(),'recording','fresh first tap after interruption');
+    // flying while talking: a flight key during the recording does not stop the listening
+    await page.evaluate("document.dispatchEvent(new KeyboardEvent('keydown',{code:'ArrowUp',bubbles:true}))");await sleep(80);
+    assert.equal(await phase(),'recording','manual input does not stop listening');
+    await page.evaluate("document.dispatchEvent(new KeyboardEvent('keyup',{code:'ArrowUp',bubbles:true}))");
   }
   await reset();await tap();
   await waitFor(async()=>await phase()==='idle',6000,'five-second discard');
@@ -173,7 +172,9 @@ test('voice PTT runs on control ticks, dry-run and manual safety lifecycle', {ti
   assert.ok(await page.evaluate("fixture.sent.filter(m=>m.t==='ctl').length")>=4,'normal ctl continues during provider delay');
   await page.evaluate("document.dispatchEvent(new KeyboardEvent('keydown',{code:'ArrowUp',bubbles:true}))");
   await sleep(600);
-  assert.equal(await page.evaluate("document.getElementById('voice-state').dataset.phase"),'idle','manual intent cancels pending recognition');
+  // flying while talking: the recognition finishes, but a result never starts under held manual input
+  assert.equal(await page.evaluate("document.getElementById('voice-state').dataset.phase"),'idle','held manual input keeps the result from starting');
+  assert.match(await page.evaluate("document.getElementById('voice-state').textContent"),/Sticks en uso/);
   await page.evaluate("document.dispatchEvent(new KeyboardEvent('keyup',{code:'ArrowUp',bubbles:true}));fixture.delay=0");
   await sleep(200);
   const utterance=async()=>{await press();await sleep(40);await release();};

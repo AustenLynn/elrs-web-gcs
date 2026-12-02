@@ -44,6 +44,84 @@ Core status and positive RF link telemetry must each be **less than 500 ms old**
 
 Recordings must be shorter than 5 s and ≤512 KiB; overlong speech is discarded rather than truncated. Recorder errors and the 5 s capture limit return immediately to idle with `capture_failed` or `recording_timeout`, so a new tap or V press can start; timeout never submits automatically. Upload deadline is 6 s, provider processing 5 s, result lifetime 6 s from release, and status freshness 500 ms. Late, canceled, stale or invalid results cannot start motion. These differ from the existing 200 ms control-packet-age limit. No command queue exists. Neutral input does not prove stopping, hovering or position hold.
 
+## Presentation commands (added 2026-12-01)
+
+Eight more commands, for demonstrations. Three never move the aircraft; five are yaw-only turns.
+
+| Say (ES / EN) | Choice | What happens |
+|---|---|---|
+| «¿Qué ves?», «describe lo que ves» / "what do you see" | `describe_view` | The page grabs one frame of the FPV video, sends it to `POST /voice/describe`, and reads the AI's one- or two-sentence description aloud (and shows it). |
+| «Dron status» (also «estado del dron», «¿cómo está el dron?») / "drone status" | `status_report` | The page reads its own telemetry aloud: armed state, battery voltage, link quality, flight mode. Missing values are said as missing. |
+| «Toma una foto», «captura» / "take a picture" | `take_photo` | The page saves the current video frame as `dron-YYYYMMDD-HHMMSS.jpg` (browser download). |
+| «Gira 45 / 90 / 120 / 180 grados a la izquierda / derecha» / "turn left / right 120 degrees" | `turn_left_45` … `turn_right_180` | Yaw only, for angle / `degPerS` seconds. Other angles, or no direction, give no action. |
+| «Media vuelta», «mira al público» / "face the audience" | `turn_right_180` | Yaw right for 180 / `degPerS` seconds. |
+| «Da una vuelta completa» / "spin around" | `turn_360` | Yaw right for 360 / `degPerS` seconds. |
+| «Saluda al público» / "wave to the audience" | `wave` | Yaw left 20°, right 40°, left 20°: back to the starting heading. |
+
+| «Avanza / retrocede un metro / dos metros» / "go forward one meter" | `forward_1m`, `forward_2m`, `backward_1m`, `backward_2m` | Pitch at `move.strength` for metres / `move.mPerS` seconds. |
+| «Sube un metro / dos metros», «levanta el dron un metro» / "go up one meter" | `up_1m`, `up_2m` | Throttle = the pilot's own hover stick + `climb.strength`, for metres / `climb.mPerS` seconds, then back to the pilot's stick. |
+
+Any other angle or distance, going down, negation and compound requests still give no action.
+
+**Ruling (2026-12-01, requested by the team for the flight demo): voice may now push the throttle,
+up only.** `up_1m`/`up_2m` add a bounded push (≤ 400 per mille) on top of the pilot's live throttle
+for a calibrated time; Normal mode holds height at the pilot's stick, so the climb ends where the
+pilot left it. There is deliberately no voice descent: the aircraft reports no height, and a timed
+descent from a low hover would reach the ground. All other voice rules stay: never arms, needs
+Normal + armed + live RF + the engaged pilot, any manual input or **C** cancels at once, and no
+command queue. Metres are open-loop estimates (stick time × measured speed), never measured
+distances; expect wind and battery to change them.
+
+**The three info commands** need the engaged, visible pilot page but not flight readiness. In `enabled`
+mode, a recording made while the *only* missing condition is arming (`not_armed`) is still recognized,
+and only an info result is acted on: a movement result is refused after recognition with
+`not_ready`/`not_armed`. Every other readiness problem still rejects before any provider call. Answers
+are spoken with the browser's own speech synthesis (`es-MX` / `en-US`); the page stops speaking when
+the pilot presses **Hablar**, so the microphone does not hear it. `/voice/describe` accepts one JPEG
+(≤ 1 MiB) from the exact active pilot (same cookie, session and capability headers as
+`/voice/command`, plus `X-Voice-Lang: es|en`), one at a time and at most once a second, with a 10 s
+provider deadline. Frames and answers are not stored. The description goes to OpenAI's Responses API
+with `detail: "low"`; set the model with `"visionModel"` (default `gpt-5.5`; check that your account has
+it). The prompt ignores the OSD overlay, never identifies people, and treats text in the picture as
+untrusted.
+
+**Practice on the ground (2026-12-01).** In `enabled` mode, a recording made while the only missing
+condition is arming is still recognized; a movement (or no-action) result comes back marked
+`practice: true`. The page shows it as *Práctica (desarmado): sin movimiento* and says aloud what it
+understood («Entendí: Gira 90° a la derecha. Práctica: el dron está desarmado, no se mueve.» or «No
+entendí un comando. Escuché: …»), and never executes it, even if the drone is armed by the time the
+result arrives. Simulation (`dry-run`) results are spoken the same way. Use this to check recognition
+before flying.
+
+**Turns need a calibration** and stay off without one (`turn_uncalibrated`, shown as *sin calibrar*):
+
+```json
+"voice": { "execution": "dry-run", "turn": { "strength": 300, "degPerS": 90 }, "visionModel": "gpt-5.5" }
+```
+
+`strength` is the yaw deflection in per mille (1–500, half stick at most). `degPerS` is the yaw rate
+the aircraft actually reaches at that deflection (45–720, so a full turn lasts at most 8 s). The values
+above are placeholders, **not measurements**. Measure in a supervised Normal-mode flight: with a guess
+for `degPerS`, command «da una vuelta completa», note the angle actually turned, and set
+`degPerS = guess × 360 / angle turned`. Repeat until a full turn ends within about ±20° of the start.
+**Distances need their own calibrations** and stay off without them (`distance_uncalibrated`):
+
+```json
+"move": { "strength": 300, "mPerS": 1.5 }, "climb": { "strength": 200, "mPerS": 1.0 }
+```
+
+`move.strength` (1–500 per mille) is the pitch deflection, `climb.strength` (1–400) the throttle push
+above hover; `mPerS` is the speed actually reached (0.25–3 m/s forward, 0.25–2 m/s up, so 2 m lasts at
+most 8 s). The first guesses above are deliberately fast, so an uncalibrated command moves *less*
+than asked. Calibrate in a supervised Normal-mode flight from a hover at about 1.5 m: say «avanza un
+metro», measure the distance flown, set `mPerS = guess × metres flown / 1`; the same with «sube un
+metro» for `climb`. Read the hover throttle from the flight's stick log
+(`/var/log/crsf-core/events.jsonl`) if the climb looks wrong.
+
+Turns are open-loop timed yaw like the other voice maneuvers: any manual input, **C**, a lost
+condition or a hidden page stops them at once, and throttle stays manual. A turn does not change what
+«otra vez» repeats.
+
 ## Optional timing trace
 
 Add `?measure` (or `&measure`) before loading the page. `window.voiceLatency.snapshot()` returns at most 512 memory-only timing rows; `window.voiceLatency.clear()` clears them. Reload clears them too. Save manually only if required for a bench record. Without the query parameter, no voice trace is constructed or exposed.

@@ -56,3 +56,15 @@ test('voice defaults to disabled and enabling defaults to bounded dry-run',()=>{
   assert.deepEqual(cfg.voice,{execution:'dry-run',shortMs:250,mediumMs:500,strength:50});
   for(const voice of [{strength:101},{shortMs:501,mediumMs:500},{execution:'auto'},{apiKey:'secret'},{shortMs:NaN},[]])assert.throws(()=>validateConfig({...DEFAULTS,voice}),/voice/);
 });
+
+test('voice accepts an optional turn calibration and vision model, and rejects bad ones',()=>{
+  const cfg=validateConfig({...DEFAULTS,voice:{turn:{strength:300,degPerS:90},visionModel:'gpt-5.5'}});
+  assert.deepEqual(cfg.voice.turn,{strength:300,degPerS:90});
+  assert.equal(cfg.voice.visionModel,'gpt-5.5');
+  assert.equal(validateConfig({...DEFAULTS,voice:{logTranscripts:true}}).voice.logTranscripts,true);
+  assert.throws(()=>validateConfig({...DEFAULTS,voice:{logTranscripts:'yes'}}),/voice/);
+  const d=validateConfig({...DEFAULTS,voice:{move:{strength:300,mPerS:1},climb:{strength:250,mPerS:0.5}}});
+  assert.deepEqual([d.voice.move,d.voice.climb],[{strength:300,mPerS:1},{strength:250,mPerS:0.5}]);
+  for(const voice of [{move:{strength:900,mPerS:1}},{climb:{strength:250,mPerS:9}},{turn:{strength:900,degPerS:90}},{turn:{strength:300,degPerS:10}},{turn:'fast'},{visionModel:''},{visionModel:'a b'},{visionModel:42}])
+    assert.throws(()=>validateConfig({...DEFAULTS,voice}),/voice/,JSON.stringify(voice));
+});

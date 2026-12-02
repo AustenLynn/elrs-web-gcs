@@ -35,6 +35,7 @@ echo "== video: MediaMTX + capture script"
 [[ -x /opt/mediamtx/mediamtx ]] || "$repo/deploy/video/install-mediamtx.sh"
 install -d /opt/gcs/video
 install -m 0755 "$repo/deploy/video/capture.sh" /opt/gcs/video/
+install -m 0755 "$repo/deploy/video/reset-card.sh" /opt/gcs/video/
 [[ -f /etc/gcs/mediamtx.yml ]] || install -m 0644 "$repo/deploy/video/mediamtx.yml" /etc/gcs/
 grep -q '^api: true' /etc/gcs/mediamtx.yml && echo "WARNING: /etc/gcs/mediamtx.yml has the MediaMTX API on; set 'api: false' (see deploy/video/mediamtx.yml)" 
 [[ -f /etc/gcs/video.env ]] || install -m 0644 "$repo/deploy/video/video.env" /etc/gcs/
