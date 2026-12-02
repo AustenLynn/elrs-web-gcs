@@ -30,8 +30,9 @@ export const CHOICES = Object.freeze([
   'repeat_short', ...TURN_CHOICES, ...DISTANCE_CHOICES, ...INFO_CHOICES, 'none',
 ]);
 const DEFAULTS = Object.freeze({ shortMs: 250, mediumMs: 500, strength: 50 });
-// A full turn must finish within 8 s: degPerS >= 45. Strength is capped at half stick.
-const TURN_LIMITS = Object.freeze({ strength: 500, minDegPerS: 45, maxDegPerS: 720 });
+// A full turn must finish within 12 s: degPerS >= 30. Up to full yaw stick: on the Aquila20 (speed
+// Slow) 30 % gave only ~15 deg/s. A turn is yaw in place; any stick input stops it.
+const TURN_LIMITS = Object.freeze({ strength: 1000, minDegPerS: 30, maxDegPerS: 720 });
 // 2 m must finish within 8 s: mPerS >= 0.25. The climb push is capped lower than horizontal moves.
 const RATE_LIMITS = Object.freeze({ move: { strength: 500, min: 0.25, max: 3 }, climb: { strength: 400, min: 0.25, max: 2 } });
 

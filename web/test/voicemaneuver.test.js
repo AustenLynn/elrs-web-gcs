@@ -146,7 +146,7 @@ test('presentation catalog: info commands, named turns and wave', () => {
   assert.equal(CHOICES.at(-1), 'none');
 });
 
-test('turn calibration is optional, copied and bounded so a full turn stays under 8 s', () => {
+test('turn calibration is optional, copied and bounded so a full turn stays under 12 s', () => {
   assert.deepEqual(validatePresets({ shortMs: 250, mediumMs: 500, strength: 50 }), { shortMs: 250, mediumMs: 500, strength: 50 });
   const turn = { strength: 300, degPerS: 90 };
   const out = validatePresets({ ...withTurn, turn });
@@ -154,8 +154,10 @@ test('turn calibration is optional, copied and bounded so a full turn stays unde
   turn.strength = 999;
   assert.equal(out.turn.strength, 300);
   assert.deepEqual(validatePresets({ ...withTurn, turn: null }), { shortMs: 250, mediumMs: 500, strength: 50 });
-  for (const bad of [{ strength: 0, degPerS: 90 }, { strength: 501, degPerS: 90 }, { strength: 1.5, degPerS: 90 },
-    { strength: 300, degPerS: 44 }, { strength: 300, degPerS: 721 }, { strength: 300, degPerS: NaN },
+  // Flight 2026-12-01 (speed Slow): 30 % yaw gave ~15 deg/s, so turns may use up to full stick.
+  assert.deepEqual(validatePresets({ ...withTurn, turn: { strength: 1000, degPerS: 30 } }).turn, { strength: 1000, degPerS: 30 });
+  for (const bad of [{ strength: 0, degPerS: 90 }, { strength: 1001, degPerS: 90 }, { strength: 1.5, degPerS: 90 },
+    { strength: 300, degPerS: 29 }, { strength: 300, degPerS: 721 }, { strength: 300, degPerS: NaN },
     { strength: 300 }, { degPerS: 90 }, { strength: 300, degPerS: 90, extra: 1 }, [], 'fast']) {
     assert.throws(() => validatePresets({ ...withTurn, turn: bad }), JSON.stringify(bad));
   }

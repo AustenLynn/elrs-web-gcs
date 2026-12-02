@@ -162,3 +162,18 @@ test('keepOpen MediaRecorder: an almost empty recording is discarded and the mic
   await s.capture.press(); assert.ok(await s.capture.release());
   assert.equal(s.gum, 2);
 });
+
+// Flight 2026-12-01: right after the phone spoke an answer, recordings came back as silence and the
+// model answered "" or invented "Take a picture." Silence is never uploaded, and the microphone is
+// reopened on the next press.
+test('Web Audio capture: a silent recording is discarded and the microphone reopened', async () => {
+  const s = pcmSetup();
+  await s.capture.prepare();
+  await s.capture.press();
+  const p = s.contexts.at(-1).processor;
+  for (let i = 0; i < 20; i++) p.onaudioprocess({ inputBuffer: { getChannelData: () => new Float32Array(4096).fill(0.004) } });
+  assert.equal(await s.capture.release(), null);
+  assert.equal(s.tracks[0].readyState, 'ended', 'the silent microphone is closed');
+  await s.capture.press(); s.feed(1); assert.ok(await s.capture.release());
+  assert.equal(s.gum, 2);
+});

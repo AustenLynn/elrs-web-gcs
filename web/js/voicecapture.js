@@ -3,6 +3,9 @@ const stopTracks = stream => stream?.getTracks().forEach(track => track.stop());
 const WAV_RATE = 16000;            // speech recognition needs no more
 const MIN_WAV_SECONDS = 0.3;       // shorter is a mis-tap, not a command
 const MIN_RECORDED_BYTES = 1000;   // a MediaRecorder "recording" this small has no audio in it
+// Peak below this (about -34 dBFS) is silence: never uploaded, because a model given silence may
+// invent a command (seen: "Take a picture." after the phone had spoken an answer).
+const SILENCE_PEAK = 0.02;
 
 /** Mono float chunks at inputRate -> 16-bit PCM WAV at `rate` (window-averaged downsampling). */
 export function encodeWav(chunks, inputRate, rate = WAV_RATE) {
@@ -164,6 +167,9 @@ export class VoiceCapture {
     const rate = this.ctx?.sampleRate ?? 48000;
     const count = state.samples.reduce((n, c) => n + c.length, 0);
     if (!(elapsed < 5000) || count < MIN_WAV_SECONDS * rate) return null;
+    let peak = 0;
+    for (const c of state.samples) for (let i = 0; i < c.length; i++) { const a = Math.abs(c[i]); if (a > peak) peak = a; }
+    if (peak < SILENCE_PEAK) { this.closeMic(); return null; }   // a silent microphone: reopened on the next press
     const wav = encodeWav(state.samples, rate);
     state.samples = [];
     return wav.byteLength > 524288 ? null : {audio:new Blob([wav], {type:'audio/wav'}), mime:'audio/wav'};

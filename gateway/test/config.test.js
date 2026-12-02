@@ -65,6 +65,6 @@ test('voice accepts an optional turn calibration and vision model, and rejects b
   assert.throws(()=>validateConfig({...DEFAULTS,voice:{logTranscripts:'yes'}}),/voice/);
   const d=validateConfig({...DEFAULTS,voice:{move:{strength:300,mPerS:1},climb:{strength:250,mPerS:0.5}}});
   assert.deepEqual([d.voice.move,d.voice.climb],[{strength:300,mPerS:1},{strength:250,mPerS:0.5}]);
-  for(const voice of [{move:{strength:900,mPerS:1}},{climb:{strength:250,mPerS:9}},{turn:{strength:900,degPerS:90}},{turn:{strength:300,degPerS:10}},{turn:'fast'},{visionModel:''},{visionModel:'a b'},{visionModel:42}])
+  for(const voice of [{move:{strength:900,mPerS:1}},{climb:{strength:250,mPerS:9}},{turn:{strength:1001,degPerS:90}},{turn:{strength:300,degPerS:10}},{turn:'fast'},{visionModel:''},{visionModel:'a b'},{visionModel:42}])
     assert.throws(()=>validateConfig({...DEFAULTS,voice}),/voice/,JSON.stringify(voice));
 });
